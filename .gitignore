@@ -91,3 +91,6 @@ desktop.ini
 *.db
 *.pid
 *.seed
+
+# Vite 时间戳
+*.timestamp-*.mjs
