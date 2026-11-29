@@ -1,4 +1,4 @@
-"""余料退场领域服务：退场数量不能超过已确认进场总量，退场后联动更新材料库存。"""
+"""余料退场领域服务：退场数量不能超过已确认进场总量，退场后联动更新材料台账。"""
 from __future__ import annotations
 
 from typing import Any
@@ -47,7 +47,7 @@ class MaterialOutService(BaseModuleService):
         entry["status"] = self.STATUS_ORDER[0]
         entry["pending"] = True
         entry["abnormal"] = False
-        # 进场量检查：退场量不能超过已进场量
+        # 入场量检查：退场量不能超过已入场量
         material_name = str(values.get("材料名称", ""))
         available = self.available_quantity(material_name)
         if available <= 0:
