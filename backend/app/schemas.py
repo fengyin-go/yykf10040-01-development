@@ -29,3 +29,5 @@ class EntryPayload(BaseModel):
 class ActionPayload(BaseModel):
     action: str
     remark: str | None = None
+    # 带参动作（如砼浇筑「登记补正」凭分区交接凭据办理）的业务参数。
+    params: dict[str, Any] = Field(default_factory=dict)

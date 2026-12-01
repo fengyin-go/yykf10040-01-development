@@ -16,6 +16,100 @@ class InspectionService(BaseModuleService):
     STATUS_ORDER = ["草稿", "待确认", "已确认", "已撤回"]
     ACTION_RULES = {"确认验收": "已确认", "提交确认": "待确认", "撤回记录": "已撤回"}
     NEGATIVE_ACTIONS = ["撤回记录"]
+    # 楼层交接视图的带参动作也允许走统一动作通道（/api/inspection/{id}/actions），
+    # 与 /api/handover/* 专用路由分派到同一个 HandoverService 领域规则。
+    HANDOVER_ACTIONS = {
+        "领取交接凭据": "claim",
+        "领取待验工序": "claim",
+        "按分区领取": "claim",
+        "登记核验": "verify",
+        "登记出场核验": "verify",
+        "补核替代记录": "verify",
+        "签认交接凭据": "sign",
+        "整道工序签认": "sign",
+        "区段开工核查": "eligibility",
+        "提交区段开工": "start",
+    }
+
+    def run_action(
+        self,
+        entry_id: int,
+        action: str,
+        params: dict[str, Any] | None = None,
+    ) -> tuple[dict[str, Any] | None, str]:
+        if action in self.HANDOVER_ACTIONS:
+            return self._run_handover_action(self.HANDOVER_ACTIONS[action], params or {})
+        return super().run_action(entry_id, action, params)
+
+    def _run_handover_action(
+        self, kind: str, p: dict[str, Any]
+    ) -> tuple[dict[str, Any] | None, str]:
+        # 延迟导入避免服务包初始化期的循环依赖。
+        from app.services.handover import handover_service as handover
+
+        zone_kwargs = {
+            "floor": p.get("floor") or p.get("楼层"),
+            "zone": p.get("zone") or p.get("分区"),
+            "zone_key": p.get("zone_key") or p.get("分区编号"),
+        }
+        credential_no = p.get("credential_no") or p.get("凭据编号") or p.get("no")
+
+        if kind == "claim":
+            ok, message, payload = handover.claim(
+                floor=zone_kwargs["floor"],
+                zone=zone_kwargs["zone"],
+                zone_key=zone_kwargs["zone_key"],
+                claimant=p.get("claimant") or p.get("监理") or "监理工程师",
+                process_name=p.get("process_name"),
+            )
+            return ((payload or {}).get("credential") if ok else None), message
+
+        if kind == "verify":
+            ok, message, payload = handover.register_verification(
+                str(credential_no or ""),
+                code=p.get("code") or p.get("浇筑编号"),
+                result=p.get("result") or p.get("核验结果"),
+                detail=str(p.get("detail") or p.get("说明") or ""),
+                verifier=p.get("verifier") or p.get("核验人"),
+                items=p.get("items") if isinstance(p.get("items"), list) else None,
+            )
+            return ((payload or {}).get("credential") if ok else None), message
+
+        if kind == "sign":
+            ok, message, payload = handover.sign(
+                str(credential_no or ""),
+                signer=p.get("signer") or p.get("签认人"),
+                result=p.get("result") or "同意签认整道工序",
+            )
+            if not ok:
+                return None, message
+            return (payload or {}).get("receipt") or (payload or {}).get("credential"), message
+
+        if kind == "eligibility":
+            evaluation = handover.evaluate_start(
+                **zone_kwargs, segment=p.get("segment") or p.get("区段") or ""
+            )
+            message = (
+                f"{evaluation.get('segment')} 可开工，依据 {'、'.join(evaluation.get('basis_codes', []))}"
+                if evaluation.get("can_start")
+                else "暂不能开工：" + "；".join(evaluation.get("blockers", []))
+            )
+            return evaluation, message
+
+        if kind == "start":
+            ok, message, payload = handover.create_start_request(
+                floor=zone_kwargs["floor"],
+                zone=zone_kwargs["zone"],
+                zone_key=zone_kwargs["zone_key"],
+                segment=p.get("segment") or p.get("区段") or "",
+                process_name=p.get("process_name"),
+                applicant=p.get("applicant"),
+                decision=p.get("decision"),
+                note=p.get("note"),
+            )
+            return ((payload or {}).get("request") if ok else None), message
+
+        return None, f"不支持的交接动作类型：{kind}"
 
     def _check_preconditions(self, entry: dict[str, Any]) -> tuple[bool, str]:
         """确认验收前检查：该施工部位的材料是否已进场确认、砼浇筑是否完成。"""
@@ -46,7 +140,12 @@ class InspectionService(BaseModuleService):
             return False, "；".join(issues)
         return True, "前置检查通过"
 
-    def _run_action(self, entry_id: int, action: str) -> tuple[dict[str, Any] | None, str]:
+    def _run_action(
+        self,
+        entry_id: int,
+        action: str,
+        params: dict[str, Any] | None = None,
+    ) -> tuple[dict[str, Any] | None, str]:
         entry = store.find(self.MODULE, entry_id)
         if entry is None:
             return None, f"{self.ENTITY} {entry_id} 不存在或已归档"

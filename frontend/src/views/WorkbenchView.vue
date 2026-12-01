@@ -6,6 +6,14 @@
         <p class="page-desc">{{ meta.desc }}</p>
       </div>
       <div class="page-actions">
+        <RouterLink
+          v-if="meta.key === 'inspection'"
+          to="/handover"
+          class="btn primary handover-entry"
+          data-testid="open-handover-view"
+        >
+          楼层交接视图（按分区领取）
+        </RouterLink>
         <button class="btn primary" data-testid="open-create" type="button" @click="openCreate">
           登记{{ meta.entity }}
         </button>
@@ -192,3 +200,11 @@ async function reload() {
 
 onMounted(reload)
 </script>
+
+<style scoped>
+.handover-entry {
+  display: inline-flex;
+  align-items: center;
+  text-decoration: none;
+}
+</style>
